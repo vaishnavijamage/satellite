@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NavIC | Advanced Multi-Asset Tracker</title>
+    <style>
+        :root {
+            --irnss-orange: #ff9933;
+            --irnss-green: #138808;
+            --ui-cyan: #00f2ff;
+            --space-bg: #00050a;
+        }
+
+        body, html { margin: 0; padding: 0; background: var(--space-bg); color: white; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        
+        .interface { position: absolute; z-index: 10; pointer-events: none; text-transform: uppercase; }
+
+        #header { top: 20px; width: 100%; text-align: center; }
+        #header h1 { margin: 0; font-size: 1.5rem; color: var(--irnss-orange); letter-spacing: 4px; }
+
+        .side-panel {
+            top: 100px; padding: 15px; background: rgba(0, 20, 40, 0.8);
+            border: 1px solid var(--ui-cyan); backdrop-filter: blur(10px); width: 260px;
+            max-height: 70vh; overflow-y: auto;
+        }
+
+        #left-panel { left: 20px; border-left: 5px solid var(--irnss-orange); }
+        #right-panel { right: 20px; border-right: 5px solid var(--irnss-green); }
+
+        .controls { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 20; pointer-events: auto; }
+
+        #triggerBtn {
+            padding: 12px 35px; font-size: 0.9rem; font-weight: bold; cursor: pointer;
+            background: transparent; border: 2px solid var(--ui-cyan); color: var(--ui-cyan);
+            border-radius: 4px; transition: 0.3s; box-shadow: 0 0 15px rgba(0, 242, 255, 0.2);
+        }
+
+        #triggerBtn:hover { background: var(--ui-cyan); color: black; box-shadow: 0 0 25px var(--ui-cyan); }
+
+        canvas { display: block; }
+        
+        .asset-row { font-family: monospace; font-size: 0.75rem; margin-bottom: 5px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; }
+        .alert-mode { animation: alertFlash 1.5s infinite; }
+        @keyframes alertFlash { 50% { border-color: #ff3333; box-shadow: 0 0 20px #ff3333; } }
+    </style>
+</head>
+<body>
+
+    <div id="header" class="interface">
+        <h1>NavIC : MULTI-ASSET MATRIX</h1>
+        <p style="font-size: 0.65rem; opacity: 0.7;">IRNSS GROUND STATION // DEMONSTRATION</p>
+    </div>
+
+    <div id="left-panel" class="interface side-panel">
+        <h3 style="color: var(--irnss-orange); font-size: 0.9rem; margin-top: 0;">LIVE TELEMETRY</h3>
+        <div id="asset-list"></div>
+    </div>
+
+    <div id="right-panel" class="interface side-panel">
+        <h3 style="color: var(--irnss-green); font-size: 0.9rem; margin-top: 0;">NETWORK STATUS</h3>
+        <div style="font-family: monospace; font-size: 0.8rem;">
+            SATELLITES: <span id="sat-count">7</span>/7<br>
+            THROUGHPUT: <span id="tp">45.2 GBPS</span><br>
+            MODE: <span id="mode-text" style="color: var(--irnss-green);">STANDARD</span>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="triggerBtn">INITIATE GLOBAL SEARCH</button>
+    </div>
+
+    <canvas id="navCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('navCanvas');
+        const ctx = canvas.getContext('2d');
+        const btn = document.getElementById('triggerBtn');
+        const assetContainer = document.getElementById('asset-list');
+        const modeText = document.getElementById('mode-text');
+
+        let width, height, time = 0;
+        let expanded = false;
+        let signalRadius = 220;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Comprehensive Asset List
+        const assets = [
+            { id: "A1", name: "AIR-INDIA-32", x: 200, y: 300, vx: 0.6, vy: 0.1, icon: "✈", color: "#fff" },
+            { id: "A2", name: "IND-EXPRESS", x: 500, y: 450, vx: 0.5, vy: 0.0, icon: "✈", color: "#fff" },
+            { id: "T1", name: "VANDE-BHARAT", x: 100, y: 500, vx: 0.3, vy: 0.0, icon: "🚆", color: "#ffeb3b" },
+            { id: "T2", name: "RAJ-EXPRESS", x: 800, y: 600, vx: -0.4, vy: 0.0, icon: "🚆", color: "#ffeb3b" },
+            { id: "S1", name: "MV-BHARAT", x: 400, y: 700, vx: 0.1, vy: 0.05, icon: "🚢", color: "#4af2ff" },
+            { id: "S2", name: "INS-VIKRANT", x: 700, y: 750, vx: -0.05, vy: -0.02, icon: "🚢", color: "#4af2ff" },
+            { id: "C1", name: "EV-TRANS-09", x: 300, y: 550, vx: 0.2, vy: 0.15, icon: "🚗", color: "#00ff41" },
+            { id: "C2", name: "SMART-CITY-BUS", x: 600, y: 400, vx: -0.1, vy: 0.2, icon: "🚌", color: "#00ff41" }
+        ];
+
+        btn.addEventListener('click', () => {
+            expanded = !expanded;
+            btn.innerText = expanded ? "CANCEL HIGH-ALERT" : "INITIATE GLOBAL SEARCH";
+            modeText.innerText = expanded ? "HIGH-ALERT" : "STANDARD";
+            modeText.style.color = expanded ? "#ff3333" : "var(--irnss-green)";
+            document.getElementById('left-panel').classList.toggle('alert-mode');
+            playTone(expanded ? 660 : 330);
+        });
+
+        function playTone(f) {
+            const a = new (window.AudioContext || window.webkitAudioContext)();
+            const o = a.createOscillator(); const g = a.createGain();
+            o.connect(g); g.connect(a.destination); o.frequency.value = f;
+            o.start(); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.3);
+            o.stop(a.currentTime + 0.3);
+        }
+
+        function animate() {
+            ctx.fillStyle = "rgba(0, 5, 10, 0.25)";
+            ctx.fillRect(0, 0, width, height);
+
+            let targetRadius = expanded ? 450 : 220;
+            signalRadius += (targetRadius - signalRadius) * 0.04;
+
+            // Draw Central Hub
+            ctx.fillStyle = "var(--irnss-orange)";
+            ctx.beginPath(); ctx.arc(width/2, height/2, 4, 0, Math.PI*2); ctx.fill();
+
+            let listHTML = "";
+
+            // Satellites
+            for (let i = 0; i < 7; i++) {
+                let ang = (time * 0.15) + (i * (Math.PI * 2 / 7));
+                let sx = width/2 + Math.cos(ang) * signalRadius;
+                let sy = height/2 + Math.sin(ang) * (signalRadius * 0.6);
+
+                ctx.fillStyle = "#fff"; ctx.fillText("🛰", sx - 8, sy);
+
+                // Pulse Effect
+                if (expanded) {
+                    ctx.strokeStyle = `rgba(255, 180, 0, 0.7,  ${0.1 + Math.sin(time*5)*0.1})`;
+                    ctx.beginPath(); ctx.arc(sx, sy, 30, 0, Math.PI*2); ctx.stroke();
+                }
+
+                // Connections to all Assets
+                assets.forEach(a => {
+                    ctx.strokeStyle = expanded ? "rgba(255, 50, 50, 0.08)" : "rgba(0, 242, 255, 0.08)";
+                    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(a.x, a.y); ctx.stroke();
+                });
+            }
+
+            // Assets Rendering
+            assets.forEach(a => {
+                a.x += a.vx; a.y += a.vy;
+                if(a.x < 50 || a.x > width-50) a.vx *= -1;
+                if(a.y < 200 || a.y > height-50) a.vy *= -1;
+
+                // Marker
+                ctx.fillStyle = a.color;
+                ctx.font = "14px Arial";
+                ctx.fillText(a.icon, a.x, a.y);
+                
+                // Vector Tag
+                ctx.font = "9px monospace";
+                ctx.fillText(a.id, a.x - 5, a.y - 15);
+
+                listHTML += `
+                    <div class="asset-row">
+                        <span>${a.icon} ${a.name}</span>
+                        <span style="color:${a.color}">${Math.floor(a.x)},${Math.floor(a.y)}</span>
+                    </div>
+                `;
+            });
+
+            assetContainer.innerHTML = listHTML;
+            time += 0.02;
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
